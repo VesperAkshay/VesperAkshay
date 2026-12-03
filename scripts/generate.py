@@ -104,6 +104,13 @@ def lang_color(lang):
     return LANG_COLORS.get(lang, DEFAULT_LANG_COLOR)
 
 
+def ink_on(c):
+    """Near-black or near-white text, whichever reads better on colour c."""
+    r, g, b = hex_rgb(c)
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+    return "#10141a" if lum > 0.55 else "#f8fafc"
+
+
 def http(url, data=None, accept=None, binary=False):
     headers = {"User-Agent": "pixel-readme-generator"}
     if accept:
@@ -142,7 +149,8 @@ def fetch_repos():
 
 def fetch_recent_commits(repos):
     """Latest commit subjects by the user, newest first: 'repo: subject'."""
-    own = [r for r in repos if not r["fork"]][:5]
+    # skip the profile repo itself so the monitor shows project commits, not README refreshes
+    own = [r for r in repos if not r["fork"] and r["name"].lower() != USER.lower()][:5]
     found = []
     for r in own:
         items = api(f"/repos/{USER}/{r['name']}/commits?per_page=4&author={USER}") or []
@@ -386,14 +394,25 @@ def make_hero(d):
     R(93, 26, 24, 1, "#4d3421")
     R(93, 33, 24, 2, "#6b4a30")
     R(93, 35, 24, 1, "#4d3421")
-    widths, heights = (4, 3, 3, 2, 2), (5, 7, 6, 7, 5)
+    langs = d["languages"][:5]
+    # give the longest names the widest/tallest books so their spines stay readable
+    by_length = sorted(range(len(langs)), key=lambda i: len(langs[i]), reverse=True)
+    widths = dict(zip(by_length, (5, 5, 4, 3, 2)))
+    heights = dict(zip(by_length, (7, 7, 7, 6, 5)))
     x = 94
-    for i, lang in enumerate(d["languages"][:5]):
+    for i, lang in enumerate(langs):
         c = lang_color(lang)
         w, h = widths[i], heights[i]
         R(x, 24 - h, w, h, c)
         R(x, 24 - h + 1, w, 1, mix(c, "#000000", .35))
         R(x, 22, w, 1, mix(c, "#000000", .25))
+
+        # language name up the spine, sized to fit the book
+        fs = min(8.0, (h * S - 10) / (len(lang) * 0.58))
+        cx, cy = (x + w / 2) * S, (24 - h / 2) * S
+        parts.append(f'<text transform="translate({cx:.1f},{cy:.1f}) rotate(-90)" '
+                     f'text-anchor="middle" class="sans" font-size="{fs:.1f}" '
+                     f'font-weight="700" fill="{ink_on(c)}">{esc(lang)}</text>')
         x += w + 1
 
     # cat
@@ -417,7 +436,8 @@ def make_hero(d):
 
     # monitor text: static prompt + scrolling commit list
     LH = 19
-    lines = [l for l in d["commit_lines"]][:8]
+    # keep every line inside the 248px screen instead of clipping mid-word
+    lines = [(l if len(l) <= 34 else l[:33].rstrip() + "…") for l in d["commit_lines"]][:8]
     n = len(lines)
     rows = "".join(
         f'<text x="{376}" y="{172 + i * LH}" class="mono" font-size="11" fill="#4ade80">{esc(l)}</text>'
@@ -428,7 +448,7 @@ def make_hero(d):
     z = f'<text x="{110 * S}" y="{37 * S}" class="px zz" font-size="40" fill="#8892a6">Z</text>'
 
     css = (f"@keyframes scroll{{from{{transform:translateY(0)}}to{{transform:translateY(-{n * LH}px)}}}}"
-           f".scroll{{animation:scroll {max(n, 1) * 2.4}s steps({max(n, 1)}) infinite}}"
+           f".scroll{{animation:scroll {max(n, 1) * 2.4:.1f}s linear infinite;will-change:transform}}"
            "@keyframes zz{0%,100%{opacity:.15}50%{opacity:.8}}.zz{animation:zz 3.2s ease-in-out infinite}"
            "@media (prefers-reduced-motion:reduce){.scroll,.zz{animation:none}}")
     body = ('<clipPath id="round"><rect width="960" height="480" rx="18"/></clipPath>'
